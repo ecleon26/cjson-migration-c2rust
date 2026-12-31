@@ -1,17 +1,83 @@
-//! Public functions from `cJSON.h`, in header order. All stubs for now.
+//! Public functions from `cJSON.h`, in header order.
+
+use std::ptr;
 
 use libc::{c_char, c_double, c_float, c_int, c_void, size_t};
 
-use crate::types::{cJSON, cJSON_Hooks, cJSON_bool};
+use crate::internal::*;
+use crate::types::*;
+
+/// The `(item->type & 0xFF) == type` check behind the cJSON_Is* functions. False for NULL.
+///
+/// # Safety
+/// `item` must be NULL or valid.
+unsafe fn has_type(item: *const cJSON, type_: c_int) -> bool {
+    // SAFETY: guaranteed by the caller.
+    let node = unsafe { item.as_ref() };
+
+    node.is_some_and(|node| node.type_ & 0xFF == type_)
+}
+
+/// Creates an item holding a copy of `string`. NULL if `string` is NULL or an allocation fails.
+///
+/// # Safety
+/// `string` must be NULL or NUL-terminated.
+unsafe fn create_with_copy(type_: c_int, string: *const c_char) -> *mut cJSON {
+    let item = create_item(type_);
+    // SAFETY: NULL or a new item that nothing else points to.
+    if let Some(node) = unsafe { item.as_mut() } {
+        // SAFETY: the string is guaranteed by the caller, the hooks are valid.
+        node.valuestring = unsafe { cJSON_strdup(string.cast(), &current_hooks()) }.cast();
+        if node.valuestring.is_null() {
+            // SAFETY: the item was created above and is not used after this.
+            unsafe { cJSON_Delete(item) };
+            return ptr::null_mut();
+        }
+    }
+
+    item
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_Version() -> *const c_char {
-    unimplemented!("cJSON_Version")
+    static mut VERSION: [c_char; 15] = [0; 15];
+    let version = &raw mut VERSION as *mut c_char;
+
+    // SAFETY: "1.7.19" fits in the buffer. As in C, the buffer is shared by all callers.
+    unsafe {
+        libc::sprintf(
+            version,
+            c"%i.%i.%i".as_ptr(),
+            CJSON_VERSION_MAJOR,
+            CJSON_VERSION_MINOR,
+            CJSON_VERSION_PATCH,
+        );
+    }
+
+    version
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_InitHooks(hooks: *mut cJSON_Hooks) {
-    unimplemented!("cJSON_InitHooks")
+    // SAFETY: the caller passes NULL or valid hooks.
+    let hooks = unsafe { hooks.as_ref() };
+    let malloc: unsafe extern "C" fn(size_t) -> *mut c_void = libc::malloc;
+    let free: unsafe extern "C" fn(*mut c_void) = libc::free;
+
+    // NULL hooks, or a NULL member, mean the libc default.
+    let allocate = hooks.and_then(|hooks| hooks.malloc_fn).unwrap_or(malloc);
+    let deallocate = hooks.and_then(|hooks| hooks.free_fn).unwrap_or(free);
+
+    // use realloc only if both free and malloc are used
+    let is_libc = ptr::fn_addr_eq(allocate, malloc) && ptr::fn_addr_eq(deallocate, free);
+    let new_hooks = internal_hooks {
+        allocate: Some(allocate),
+        deallocate: Some(deallocate),
+        reallocate: if is_libc { Some(libc::realloc) } else { None },
+    };
+
+    // SAFETY: as in C, the caller must not run this concurrently with other cJSON calls.
+    unsafe { global_hooks = new_hooks };
 }
 
 #[no_mangle]
@@ -77,7 +143,31 @@ pub unsafe extern "C" fn cJSON_PrintPreallocated(
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_Delete(item: *mut cJSON) {
-    unimplemented!("cJSON_Delete")
+    let mut item = item;
+    while !item.is_null() {
+        // SAFETY: the caller passes a valid item that it owns, so the whole chain is valid.
+        let node = unsafe { &mut *item };
+        let next = node.next;
+        let is_reference = node.type_ & cJSON_IsReference != 0;
+
+        if !is_reference && !node.child.is_null() {
+            // SAFETY: an item that is not a reference owns its children.
+            unsafe { cJSON_Delete(node.child) };
+        }
+        if !is_reference && !node.valuestring.is_null() {
+            // SAFETY: an item that is not a reference owns its valuestring.
+            unsafe { current_hooks().dealloc(node.valuestring.cast()) };
+            node.valuestring = ptr::null_mut();
+        }
+        if node.type_ & cJSON_StringIsConst == 0 && !node.string.is_null() {
+            // SAFETY: the item owns its name unless it is marked const.
+            unsafe { current_hooks().dealloc(node.string.cast()) };
+            node.string = ptr::null_mut();
+        }
+        // SAFETY: the item came from the hooks and is not used after this.
+        unsafe { current_hooks().dealloc(item.cast()) };
+        item = next;
+    }
 }
 
 #[no_mangle]
@@ -116,127 +206,188 @@ pub unsafe extern "C" fn cJSON_HasObjectItem(
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_GetErrorPtr() -> *const c_char {
-    unimplemented!("cJSON_GetErrorPtr")
+    // SAFETY: plain reads. As in C, parsing must not run concurrently.
+    let (json, position) = unsafe { (global_error.json, global_error.position) };
+
+    json.wrapping_add(position).cast()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_GetStringValue(item: *const cJSON) -> *mut c_char {
-    unimplemented!("cJSON_GetStringValue")
+    // SAFETY: the caller passes NULL or a valid item.
+    unsafe {
+        if has_type(item, cJSON_String) {
+            (*item).valuestring
+        } else {
+            ptr::null_mut()
+        }
+    }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_GetNumberValue(item: *const cJSON) -> c_double {
-    unimplemented!("cJSON_GetNumberValue")
+    // SAFETY: the caller passes NULL or a valid item.
+    unsafe {
+        if has_type(item, cJSON_Number) {
+            (*item).valuedouble
+        } else {
+            c_double::NAN
+        }
+    }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_IsInvalid(item: *const cJSON) -> cJSON_bool {
-    unimplemented!("cJSON_IsInvalid")
+    // SAFETY: the caller passes NULL or a valid item.
+    unsafe { has_type(item, cJSON_Invalid) }.into()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_IsFalse(item: *const cJSON) -> cJSON_bool {
-    unimplemented!("cJSON_IsFalse")
+    // SAFETY: the caller passes NULL or a valid item.
+    unsafe { has_type(item, cJSON_False) }.into()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_IsTrue(item: *const cJSON) -> cJSON_bool {
-    unimplemented!("cJSON_IsTrue")
+    // SAFETY: the caller passes NULL or a valid item.
+    unsafe { has_type(item, cJSON_True) }.into()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_IsBool(item: *const cJSON) -> cJSON_bool {
-    unimplemented!("cJSON_IsBool")
+    // SAFETY: the caller passes NULL or a valid item.
+    let node = unsafe { item.as_ref() };
+
+    node.is_some_and(|node| node.type_ & (cJSON_True | cJSON_False) != 0)
+        .into()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_IsNull(item: *const cJSON) -> cJSON_bool {
-    unimplemented!("cJSON_IsNull")
+    // SAFETY: the caller passes NULL or a valid item.
+    unsafe { has_type(item, cJSON_NULL) }.into()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_IsNumber(item: *const cJSON) -> cJSON_bool {
-    unimplemented!("cJSON_IsNumber")
+    // SAFETY: the caller passes NULL or a valid item.
+    unsafe { has_type(item, cJSON_Number) }.into()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_IsString(item: *const cJSON) -> cJSON_bool {
-    unimplemented!("cJSON_IsString")
+    // SAFETY: the caller passes NULL or a valid item.
+    unsafe { has_type(item, cJSON_String) }.into()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_IsArray(item: *const cJSON) -> cJSON_bool {
-    unimplemented!("cJSON_IsArray")
+    // SAFETY: the caller passes NULL or a valid item.
+    unsafe { has_type(item, cJSON_Array) }.into()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_IsObject(item: *const cJSON) -> cJSON_bool {
-    unimplemented!("cJSON_IsObject")
+    // SAFETY: the caller passes NULL or a valid item.
+    unsafe { has_type(item, cJSON_Object) }.into()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_IsRaw(item: *const cJSON) -> cJSON_bool {
-    unimplemented!("cJSON_IsRaw")
+    // SAFETY: the caller passes NULL or a valid item.
+    unsafe { has_type(item, cJSON_Raw) }.into()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_CreateNull() -> *mut cJSON {
-    unimplemented!("cJSON_CreateNull")
+    create_item(cJSON_NULL)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_CreateTrue() -> *mut cJSON {
-    unimplemented!("cJSON_CreateTrue")
+    create_item(cJSON_True)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_CreateFalse() -> *mut cJSON {
-    unimplemented!("cJSON_CreateFalse")
+    create_item(cJSON_False)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_CreateBool(boolean: cJSON_bool) -> *mut cJSON {
-    unimplemented!("cJSON_CreateBool")
+    create_item(if boolean != 0 {
+        cJSON_True
+    } else {
+        cJSON_False
+    })
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_CreateNumber(num: c_double) -> *mut cJSON {
-    unimplemented!("cJSON_CreateNumber")
+    let item = create_item(cJSON_Number);
+    // SAFETY: NULL or a new item that nothing else points to.
+    if let Some(node) = unsafe { item.as_mut() } {
+        node.valuedouble = num;
+        node.valueint = saturate_to_int(num);
+    }
+
+    item
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_CreateString(string: *const c_char) -> *mut cJSON {
-    unimplemented!("cJSON_CreateString")
+    // SAFETY: the caller passes NULL or a NUL-terminated string.
+    unsafe { create_with_copy(cJSON_String, string) }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_CreateRaw(raw: *const c_char) -> *mut cJSON {
-    unimplemented!("cJSON_CreateRaw")
+    // SAFETY: the caller passes NULL or a NUL-terminated string.
+    unsafe { create_with_copy(cJSON_Raw, raw) }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_CreateArray() -> *mut cJSON {
-    unimplemented!("cJSON_CreateArray")
+    create_item(cJSON_Array)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_CreateObject() -> *mut cJSON {
-    unimplemented!("cJSON_CreateObject")
+    create_item(cJSON_Object)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_CreateStringReference(string: *const c_char) -> *mut cJSON {
-    unimplemented!("cJSON_CreateStringReference")
+    let item = create_item(cJSON_String | cJSON_IsReference);
+    // SAFETY: NULL or a new item that nothing else points to.
+    if let Some(node) = unsafe { item.as_mut() } {
+        node.valuestring = string.cast_mut();
+    }
+
+    item
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_CreateObjectReference(child: *const cJSON) -> *mut cJSON {
-    unimplemented!("cJSON_CreateObjectReference")
+    let item = create_item(cJSON_Object | cJSON_IsReference);
+    // SAFETY: NULL or a new item that nothing else points to.
+    if let Some(node) = unsafe { item.as_mut() } {
+        node.child = child.cast_mut();
+    }
+
+    item
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_CreateArrayReference(child: *const cJSON) -> *mut cJSON {
-    unimplemented!("cJSON_CreateArrayReference")
+    let item = create_item(cJSON_Array | cJSON_IsReference);
+    // SAFETY: NULL or a new item that nothing else points to.
+    if let Some(node) = unsafe { item.as_mut() } {
+        node.child = child.cast_mut();
+    }
+
+    item
 }
 
 #[no_mangle]
@@ -497,7 +648,13 @@ pub unsafe extern "C" fn cJSON_AddArrayToObject(
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_SetNumberHelper(object: *mut cJSON, number: c_double) -> c_double {
-    unimplemented!("cJSON_SetNumberHelper")
+    // SAFETY: the caller passes a valid item. C does not check for NULL here either.
+    unsafe {
+        (*object).valueint = saturate_to_int(number);
+        (*object).valuedouble = number;
+    }
+
+    number
 }
 
 #[no_mangle]
@@ -505,15 +662,54 @@ pub unsafe extern "C" fn cJSON_SetValuestring(
     object: *mut cJSON,
     valuestring: *const c_char,
 ) -> *mut c_char {
-    unimplemented!("cJSON_SetValuestring")
+    // SAFETY: the caller passes NULL or a valid item.
+    let Some(node) = (unsafe { object.as_mut() }) else {
+        return ptr::null_mut();
+    };
+    // if object's type is not cJSON_String or is cJSON_IsReference, it should not set valuestring
+    if node.type_ & cJSON_String == 0 || node.type_ & cJSON_IsReference != 0 {
+        return ptr::null_mut();
+    }
+    // return NULL if the object is corrupted or valuestring is NULL
+    if node.valuestring.is_null() || valuestring.is_null() {
+        return ptr::null_mut();
+    }
+
+    // SAFETY: both are NUL-terminated strings.
+    let (new_length, old_length) =
+        unsafe { (libc::strlen(valuestring), libc::strlen(node.valuestring)) };
+
+    if new_length <= old_length {
+        // strcpy does not handle overlapping strings
+        let new_start = valuestring as usize;
+        let old_start = node.valuestring as usize;
+        if !(new_start + new_length < old_start || old_start + old_length < new_start) {
+            return ptr::null_mut();
+        }
+        // SAFETY: the strings do not overlap and the new one is no longer than the old one.
+        unsafe { libc::strcpy(node.valuestring, valuestring) };
+        return node.valuestring;
+    }
+
+    // SAFETY: a NUL-terminated string and valid hooks.
+    let copy = unsafe { cJSON_strdup(valuestring.cast(), &current_hooks()) }.cast::<c_char>();
+    if copy.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: the item owns its old valuestring, which is replaced right after.
+    unsafe { cJSON_free(node.valuestring.cast()) };
+    node.valuestring = copy;
+
+    copy
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_malloc(size: size_t) -> *mut c_void {
-    unimplemented!("cJSON_malloc")
+    current_hooks().alloc(size)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_free(object: *mut c_void) {
-    unimplemented!("cJSON_free")
+    // SAFETY: the caller passes NULL or a block from the same hooks.
+    unsafe { current_hooks().dealloc(object) };
 }

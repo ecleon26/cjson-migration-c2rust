@@ -1,7 +1,9 @@
-//! Private types, state and functions from `cJSON.c` that the upstream tests use.
-//! They get C symbols only with the `test-internals` feature.
+//! Private types, state and functions from `cJSON.c`.
+//! The ones the tests use get C symbols, only with the `test-internals` feature.
 
-use libc::{c_double, c_uchar, c_uint, c_void, size_t};
+use std::ptr;
+
+use libc::{c_double, c_int, c_uchar, c_uint, c_void, size_t};
 
 use crate::types::{cJSON, cJSON_bool};
 
@@ -11,6 +13,25 @@ pub struct internal_hooks {
     pub allocate: Option<unsafe extern "C" fn(size: size_t) -> *mut c_void>,
     pub deallocate: Option<unsafe extern "C" fn(pointer: *mut c_void)>,
     pub reallocate: Option<unsafe extern "C" fn(pointer: *mut c_void, size: size_t) -> *mut c_void>,
+}
+
+impl internal_hooks {
+    /// Calls the `allocate` hook.
+    pub fn alloc(&self, size: size_t) -> *mut c_void {
+        let allocate = self.allocate.expect("allocate hook is NULL");
+        // SAFETY: the hook has malloc's contract, which accepts any size.
+        unsafe { allocate(size) }
+    }
+
+    /// Calls the `deallocate` hook.
+    ///
+    /// # Safety
+    /// `pointer` must be NULL or something the hook can free, and must not be used afterwards.
+    pub unsafe fn dealloc(&self, pointer: *mut c_void) {
+        let deallocate = self.deallocate.expect("deallocate hook is NULL");
+        // SAFETY: guaranteed by the caller.
+        unsafe { deallocate(pointer) }
+    }
 }
 
 #[repr(C)]
@@ -42,12 +63,79 @@ pub static mut global_hooks: internal_hooks = internal_hooks {
     reallocate: Some(libc::realloc),
 };
 
+/// The hooks in force right now. C reads `global_hooks` afresh for each call, so callers do too.
+pub fn current_hooks() -> internal_hooks {
+    // SAFETY: copies a plain value. As in C, cJSON_InitHooks must not run concurrently.
+    unsafe { global_hooks }
+}
+
+pub struct error {
+    pub json: *const c_uchar,
+    pub position: size_t,
+}
+
+pub static mut global_error: error = error {
+    json: ptr::null(),
+    position: 0,
+};
+
+/// The `double` to `valueint` conversion used wherever C sets a number: saturating, then a cast.
+pub fn saturate_to_int(number: c_double) -> c_int {
+    if number >= c_int::MAX as c_double {
+        c_int::MAX
+    } else if number <= c_int::MIN as c_double {
+        c_int::MIN
+    } else if number.is_nan() && cfg!(any(target_arch = "x86", target_arch = "x86_64")) {
+        // `(int)NaN` is undefined in C; the x86 conversion instruction yields INT_MIN.
+        c_int::MIN
+    } else {
+        number as c_int
+    }
+}
+
+/// Allocates a zeroed item with the global hooks and sets its type. NULL if allocation fails.
+pub fn create_item(type_: c_int) -> *mut cJSON {
+    // SAFETY: the pointer to the hooks is valid for the call.
+    let item = unsafe { cJSON_New_Item(&current_hooks()) };
+    // SAFETY: NULL or a freshly allocated, zeroed item that nothing else points to.
+    if let Some(node) = unsafe { item.as_mut() } {
+        node.type_ = type_;
+    }
+    item
+}
+
 #[cfg_attr(feature = "test-internals", no_mangle)]
 pub unsafe extern "C" fn cJSON_strdup(
     string: *const c_uchar,
     hooks: *const internal_hooks,
 ) -> *mut c_uchar {
-    unimplemented!("cJSON_strdup")
+    if string.is_null() {
+        return ptr::null_mut();
+    }
+
+    // SAFETY: the caller passes a NUL-terminated string.
+    let length = unsafe { libc::strlen(string.cast()) } + 1;
+    // SAFETY: the caller passes valid hooks.
+    let copy: *mut c_uchar = unsafe { &*hooks }.alloc(length).cast();
+    if copy.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: both sides hold `length` bytes and the new block cannot overlap the string.
+    unsafe { ptr::copy_nonoverlapping(string, copy, length) };
+
+    copy
+}
+
+#[cfg_attr(feature = "test-internals", no_mangle)]
+pub unsafe extern "C" fn cJSON_New_Item(hooks: *const internal_hooks) -> *mut cJSON {
+    // SAFETY: the caller passes valid hooks.
+    let node: *mut cJSON = unsafe { &*hooks }.alloc(size_of::<cJSON>()).cast();
+    if !node.is_null() {
+        // SAFETY: the block is large enough for one cJSON, and all-zero is a valid cJSON.
+        unsafe { ptr::write_bytes(node, 0, 1) };
+    }
+
+    node
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
