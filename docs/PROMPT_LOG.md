@@ -1,0 +1,7 @@
+# Prompt log
+
+Prompts are verbatim; line breaks are shown as `<br>` to fit the table.
+
+| # | Date | Model + version | Prompt | Commit | Manual fixes |
+|---|---|---|---|---|---|
+| 1 | 2026-12-31 | Claude Opus 5.6 (`claude-opus-5-6`) | so we're porting cJSON from C to Rust. The end goal is to migrate the cjson from C to Rust. This particular step is import + baseline only so no changes to the C source or tests.<br><br>you have to in WSL Ubuntu, in ~/cjson-migration-c2rust.<br><br>first of all Clone https://github.com/ecleon26/cjson-migration-c2rust and add https://github.com/DaveGamble/cJSON as remote upstream.<br><br>after that Merge upstream tag v1.7.19 into main ( u can use --allow-unrelated-histories). On conflicts keep upstream's version, and tell me about it<br><br>build out of tree with cmake, with ENABLE_CJSON_UTILS and ENABLE_CJSON_TEST on and run ctest.<br><br>do a second build with ENABLE_SANITIZERS on and run ctest again.<br><br>update the docs/BASELINE.md with upstream commit hash, OS and tool versions, exact commands, per-test results for both builds, any warnings or failures. keep it short and crisp<br><br>Create docs/PROMPT_LOG.md with columns: #, date, model + version, prompt, commit, manual fixes. Log this prompt verbatim as #1.<br><br> Commit the docs and push main. Keep build output out of git. No force push.<br><br>If something fails, don't fix or skip it. Record the exact output and tell me.<br><br>Finish with the commit hash and pass/fail counts. | Import: `abf6234`; docs: the commit that adds this row | None |
