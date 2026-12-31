@@ -34,6 +34,65 @@ Result: identical, 3,125 lines per side.
 | 18 | `cJSON_SetValuestring` accepts references | Yes |
 | 19 | String reference created without its flag | Yes |
 
+## Parser slice (`scripts/diff/parser.c`)
+
+Result: identical, 121,683 lines per side, 111,763 cases. Each case records the result, `return_parse_end`, error position, full tree (with every byte of each string block) and every hook call. Bulk cases print a hash of that record.
+
+**Covers:**
+
+- All 43 files in `tests/inputs`, `fuzzing/inputs` and `tests/json-patch-tests`, with each allocation failing in turn
+- Every truncation of the 42 files up to 5,000 bytes, and 400 mutations of each file (fixed seed)
+- 256 hand-picked numbers, strings and documents: every entry point, every truncation, each allocation failing, and the private functions at every offset, checking offset and depth
+- 50,000 random token sequences (fixed seed)
+- Nesting from 1 to 3,000, including 999, 1,000 and 1,001
+- Exact-size buffers without a terminator, and lengths up to `SIZE_MAX`
+- Numbers and files with a comma locale (`de_DE`) and a two-byte decimal point (`ps_AF`)
+
+**C line coverage:** 100% of 11 of the 14 functions. 3 lines never run, and none can be reached through the public API:
+
+| `cJSON.c` | Function | Why it cannot run |
+|---|---|---|
+| 790 | `utf16_literal_to_utf8` | Code points above 0x10FFFF: a surrogate pair cannot encode one |
+| 879 | `parse_string` | Repeats the loop condition |
+| 1089 | `buffer_skip_whitespace` | NULL buffer: no caller passes one |
+
+**Planted bugs:** 32 of 32 caught.
+
+| # | Bug planted in the Rust code | Caught |
+|---|---|---|
+| 1 | Byte 32 is not whitespace | Yes |
+| 2 | Offset not stepped back when only whitespace is left | Yes |
+| 3 | BOM skipped in inputs under 5 bytes | Yes |
+| 4 | `ParseWithOpts(NULL)` resets the error | Yes |
+| 5 | `valueint` not set for `true` | Yes |
+| 6 | Nesting limit one too high | Yes |
+| 7 | Depth restored on failure | Yes |
+| 8 | Depth not lowered on success | Yes |
+| 9 | Decimal point of the locale ignored | Yes |
+| 10 | `E` not part of a number | Yes |
+| 11 | Number buffer one byte too large | Yes |
+| 12 | Offset moves past everything that looks like a number | Yes |
+| 13 | Invalid hex digits rejected | Yes |
+| 14 | Any surrogate accepted as second half | Yes |
+| 15 | U+DBFF not a first half | Yes |
+| 16 | Second half not checked for `\u` | Yes |
+| 17 | `\u` literal may run past the closing quote | Yes |
+| 18 | Escaped slash rejected | Yes |
+| 19 | Offset kept when a string does not end | Yes |
+| 20 | String buffer leaked on a bad escape | Yes |
+| 21 | String buffer size ignores escapes | Yes |
+| 22 | Head's `prev` not set | Yes |
+| 23 | Item's `prev` not set | Yes |
+| 24 | Name also left in `valuestring` | Yes |
+| 25 | No check for input after a comma in an object | Yes |
+| 26 | Offset not stepped back when input ends after a bracket | Yes |
+| 27 | Array may end with a brace | Yes |
+| 28 | Children leaked on failure | Yes |
+| 29 | Error position not limited to the input | Yes |
+| 30 | `return_parse_end` not set on failure | Yes |
+| 31 | Whitespace before the terminator rejected | Yes |
+| 32 | Document item leaked on failure | Yes |
+
 ## Reproduce
 
 Diff test:
@@ -42,12 +101,14 @@ Diff test:
 scripts/diff-test.sh
 ```
 
-C line coverage, from the repo root (memory slice shown):
+C line coverage, from the repo root after `scripts/diff-test.sh` has made the locales. Use `slice=memory` for the other slice:
 
 ```sh
-mkdir -p build/cov && cd build/cov
-gcc -std=gnu11 -O0 --coverage -DENABLE_LOCALES -I ../.. ../../scripts/diff/memory.c -o m -lm
-./m > /dev/null && gcov -f m-memory.gcda | grep -A1 "^Function 'cJSON_"
+slice=parser
+mkdir -p build/cov
+(cd build/cov && gcc -std=gnu11 -O0 --coverage -DENABLE_LOCALES -I ../.. ../../scripts/diff/$slice.c -o c -lm)
+LOCPATH=$PWD/build/locale build/cov/c > /dev/null
+(cd build/cov && gcov -f c-$slice.gcda)
 ```
 
 Planted bugs are not committed. To repeat one, copy the repo, make the edit in `rust/src/`, and run `scripts/diff-test.sh` in the copy: it must exit 1.
