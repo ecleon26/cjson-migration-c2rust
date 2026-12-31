@@ -18,6 +18,7 @@ Recorded 2026-12-31. C source and tests are unmodified upstream.
 |---|---|---|---|---|
 | default | OK, 0 compiler warnings | 22/22 | 0 | 162 run, 0 failed, 1 ignored |
 | sanitizers (**UBSan only, no ASan**) | OK, 0 compiler warnings | 22/22 | 0 | 162 run, 0 failed, 1 ignored |
+| asan (ASan + leak detection) | OK, 0 compiler warnings | 22/22 | 0 | 162 run, 0 failed, 1 ignored |
 
 ## Commands
 
@@ -36,40 +37,52 @@ ctest --test-dir build/default --output-on-failure 2>&1 | tee build/logs/default
 cmake -S . -B build/sanitizers -DENABLE_CJSON_UTILS=ON -DENABLE_CJSON_TEST=ON -DENABLE_SANITIZERS=ON 2>&1 | tee build/logs/sanitizers-configure.log
 cmake --build build/sanitizers --verbose > build/logs/sanitizers-build.log 2>&1
 ctest --test-dir build/sanitizers --output-on-failure 2>&1 | tee build/logs/sanitizers-ctest.log
+
+# asan
+cmake -S . -B build/asan -DENABLE_CJSON_UTILS=ON -DENABLE_CJSON_TEST=ON \
+  -DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer" \
+  -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address" \
+  -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address" > build/logs/asan-configure.log 2>&1
+cmake --build build/asan --verbose -j4 > build/logs/asan-build.log 2>&1
+ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build/asan --output-on-failure 2>&1 | tee build/logs/asan-ctest.log
 ```
 
 ## Per-test results
 
-Case counts are the same in both builds.
+Case counts are the same in all three builds.
 
-| # | Test | Unity cases | default | sanitizers |
-|---|---|---|---|---|
-| 1 | cJSON_test | n/a (demo program, exit code only) | Pass | Pass |
-| 2 | parse_examples | 15 | Pass | Pass |
-| 3 | parse_number | 6 | Pass | Pass |
-| 4 | parse_hex4 | 2 | Pass | Pass |
-| 5 | parse_string | 6 | Pass | Pass |
-| 6 | parse_array | 4 | Pass | Pass |
-| 7 | parse_object | 4 | Pass | Pass |
-| 8 | parse_value | 7 | Pass | Pass |
-| 9 | print_string | 3 | Pass | Pass |
-| 10 | print_number | 6 (1 ignored) | Pass | Pass |
-| 11 | print_array | 3 | Pass | Pass |
-| 12 | print_object | 3 | Pass | Pass |
-| 13 | print_value | 7 | Pass | Pass |
-| 14 | misc_tests | 30 | Pass | Pass |
-| 15 | parse_with_opts | 6 | Pass | Pass |
-| 16 | compare_tests | 10 | Pass | Pass |
-| 17 | cjson_add | 31 | Pass | Pass |
-| 18 | readme_examples | 3 | Pass | Pass |
-| 19 | minify_tests | 7 | Pass | Pass |
-| 20 | json_patch_tests | 3 | Pass | Pass |
-| 21 | old_utils_tests | 5 | Pass | Pass |
-| 22 | misc_utils_tests | 1 | Pass | Pass |
+| # | Test | Unity cases | default | sanitizers | asan |
+|---|---|---|---|---|---|
+| 1 | cJSON_test | n/a (demo program, exit code only) | Pass | Pass | Pass |
+| 2 | parse_examples | 15 | Pass | Pass | Pass |
+| 3 | parse_number | 6 | Pass | Pass | Pass |
+| 4 | parse_hex4 | 2 | Pass | Pass | Pass |
+| 5 | parse_string | 6 | Pass | Pass | Pass |
+| 6 | parse_array | 4 | Pass | Pass | Pass |
+| 7 | parse_object | 4 | Pass | Pass | Pass |
+| 8 | parse_value | 7 | Pass | Pass | Pass |
+| 9 | print_string | 3 | Pass | Pass | Pass |
+| 10 | print_number | 6 (1 ignored) | Pass | Pass | Pass |
+| 11 | print_array | 3 | Pass | Pass | Pass |
+| 12 | print_object | 3 | Pass | Pass | Pass |
+| 13 | print_value | 7 | Pass | Pass | Pass |
+| 14 | misc_tests | 30 | Pass | Pass | Pass |
+| 15 | parse_with_opts | 6 | Pass | Pass | Pass |
+| 16 | compare_tests | 10 | Pass | Pass | Pass |
+| 17 | cjson_add | 31 | Pass | Pass | Pass |
+| 18 | readme_examples | 3 | Pass | Pass | Pass |
+| 19 | minify_tests | 7 | Pass | Pass | Pass |
+| 20 | json_patch_tests | 3 | Pass | Pass | Pass |
+| 21 | old_utils_tests | 5 | Pass | Pass | Pass |
+| 22 | misc_utils_tests | 1 | Pass | Pass | Pass |
+
+## ASan result
+
+No memory errors and no leaks reported in any of the 22 tests. The instrumentation was confirmed active: `libcjson.so` references `__asan_*` symbols, the test binaries load `libasan.so.8`, and a control program that leaks 7 bytes was reported.
 
 ## Warnings and failures (recorded, not fixed)
 
-1. **AddressSanitizer was not enabled.** CMake's probe for `-fsanitize=address` failed and the flag was silently dropped, so the sanitizer build does **not** check memory errors or leaks. The probe compiles with the flag but links without it:
+1. **AddressSanitizer was not enabled in the `sanitizers` build** (the `asan` build covers it). CMake's probe for `-fsanitize=address` failed and the flag was silently dropped, so the sanitizer build does **not** check memory errors or leaks. The probe compiles with the flag but links without it:
 
    ```
    -- Performing Test FLAG_SUPPORTED_fsanitizeaddress - Failed
@@ -85,7 +98,7 @@ Case counts are the same in both builds.
 
 3. One case is ignored by upstream: `tests/print_number.c:105:print_number_should_print_non_number:IGNORE`
 
-4. CMake configure warning, both builds:
+4. CMake configure warning, all builds:
 
    ```
    CMake Deprecation Warning at CMakeLists.txt:2 (cmake_minimum_required):
@@ -93,4 +106,4 @@ Case counts are the same in both builds.
      CMake.
    ```
 
-5. Warning flags unsupported by this GCC and dropped in both builds: `-Wcomma`, `-Wmissing-variable-declarations`, `-Wused-but-marked-unused`.
+5. Warning flags unsupported by this GCC and dropped in all builds: `-Wcomma`, `-Wmissing-variable-declarations`, `-Wused-but-marked-unused`.
