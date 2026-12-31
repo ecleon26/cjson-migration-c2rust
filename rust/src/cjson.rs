@@ -5,6 +5,7 @@ use std::ptr;
 use libc::{c_char, c_double, c_float, c_int, c_void, size_t};
 
 use crate::internal::*;
+use crate::parse::Parser;
 use crate::types::*;
 
 /// The `(item->type & 0xFF) == type` check behind the cJSON_Is* functions. False for NULL.
@@ -82,7 +83,8 @@ pub unsafe extern "C" fn cJSON_InitHooks(hooks: *mut cJSON_Hooks) {
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_Parse(value: *const c_char) -> *mut cJSON {
-    unimplemented!("cJSON_Parse")
+    // SAFETY: guaranteed by the caller.
+    unsafe { cJSON_ParseWithOpts(value, ptr::null_mut(), 0) }
 }
 
 #[no_mangle]
@@ -90,7 +92,8 @@ pub unsafe extern "C" fn cJSON_ParseWithLength(
     value: *const c_char,
     buffer_length: size_t,
 ) -> *mut cJSON {
-    unimplemented!("cJSON_ParseWithLength")
+    // SAFETY: guaranteed by the caller.
+    unsafe { cJSON_ParseWithLengthOpts(value, buffer_length, ptr::null_mut(), 0) }
 }
 
 #[no_mangle]
@@ -99,7 +102,17 @@ pub unsafe extern "C" fn cJSON_ParseWithOpts(
     return_parse_end: *mut *const c_char,
     require_null_terminated: cJSON_bool,
 ) -> *mut cJSON {
-    unimplemented!("cJSON_ParseWithOpts")
+    // As in C, this leaves the error of the previous call in place.
+    if value.is_null() {
+        return ptr::null_mut();
+    }
+
+    // SAFETY: the caller passes a NUL-terminated string. The length includes the terminator
+    // because of require_null_terminated.
+    unsafe {
+        let buffer_length = libc::strlen(value) + 1;
+        cJSON_ParseWithLengthOpts(value, buffer_length, return_parse_end, require_null_terminated)
+    }
 }
 
 #[no_mangle]
@@ -109,7 +122,49 @@ pub unsafe extern "C" fn cJSON_ParseWithLengthOpts(
     return_parse_end: *mut *const c_char,
     require_null_terminated: cJSON_bool,
 ) -> *mut cJSON {
-    unimplemented!("cJSON_ParseWithLengthOpts")
+    // SAFETY: plain write. As in C, parsing must not run concurrently.
+    unsafe { global_error = error { json: ptr::null(), position: 0 } };
+    if value.is_null() {
+        return ptr::null_mut();
+    }
+
+    let mut buffer = parse_buffer {
+        content: value.cast(),
+        length: buffer_length,
+        offset: 0,
+        depth: 0,
+        hooks: current_hooks(),
+    };
+
+    if buffer_length != 0 {
+        // SAFETY: the hooks are valid.
+        let item = unsafe { cJSON_New_Item(&current_hooks()) };
+        // SAFETY: NULL or a new item that nothing else points to.
+        if let Some(node) = unsafe { item.as_mut() } {
+            // SAFETY: the caller passes a value that is readable for `buffer_length` bytes.
+            let parser = unsafe { Parser::new(&mut buffer) };
+            if parser.is_some_and(|mut parser| parser.document(node, require_null_terminated != 0)) {
+                if !return_parse_end.is_null() {
+                    // SAFETY: the caller passes NULL or a valid pointer.
+                    unsafe { *return_parse_end = value.wrapping_add(buffer.offset) };
+                }
+                return item;
+            }
+            // SAFETY: created above and not used after this.
+            unsafe { cJSON_Delete(item) };
+        }
+    }
+
+    // the error is at the offset, or at the last byte if that is past the end
+    let position = buffer.offset.min(buffer_length.saturating_sub(1));
+    if !return_parse_end.is_null() {
+        // SAFETY: the caller passes NULL or a valid pointer.
+        unsafe { *return_parse_end = value.wrapping_add(position) };
+    }
+    // SAFETY: plain write, see above.
+    unsafe { global_error = error { json: value.cast(), position } };
+
+    ptr::null_mut()
 }
 
 #[no_mangle]

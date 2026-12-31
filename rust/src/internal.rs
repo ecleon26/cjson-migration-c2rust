@@ -5,6 +5,7 @@ use std::ptr;
 
 use libc::{c_double, c_int, c_uchar, c_uint, c_void, size_t};
 
+use crate::parse::{hex4, Parser};
 use crate::types::{cJSON, cJSON_bool};
 
 #[repr(C)]
@@ -93,6 +94,12 @@ pub fn saturate_to_int(number: c_double) -> c_int {
     }
 }
 
+/// The decimal point of the current locale. Only its first byte, as in C.
+pub fn get_decimal_point() -> c_uchar {
+    // SAFETY: localeconv always returns a valid struct with a terminated decimal_point.
+    unsafe { *(*libc::localeconv()).decimal_point as c_uchar }
+}
+
 /// Allocates a zeroed item with the global hooks and sets its type. NULL if allocation fails.
 pub fn create_item(type_: c_int) -> *mut cJSON {
     // SAFETY: the pointer to the hooks is valid for the call.
@@ -140,7 +147,11 @@ pub unsafe extern "C" fn cJSON_New_Item(hooks: *const internal_hooks) -> *mut cJ
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
 pub unsafe extern "C" fn skip_utf8_bom(buffer: *mut parse_buffer) -> *mut parse_buffer {
-    unimplemented!("skip_utf8_bom")
+    // SAFETY: the caller passes NULL or a valid buffer.
+    match unsafe { Parser::new(buffer) } {
+        Some(mut parser) if parser.skip_utf8_bom() => buffer,
+        _ => ptr::null_mut(),
+    }
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
@@ -163,12 +174,16 @@ pub unsafe extern "C" fn parse_number(
     item: *mut cJSON,
     input_buffer: *mut parse_buffer,
 ) -> cJSON_bool {
-    unimplemented!("parse_number")
+    // SAFETY: the caller passes NULL or a valid buffer.
+    let parser = unsafe { Parser::new(input_buffer) };
+    // SAFETY: the caller passes a valid item.
+    parser.is_some_and(|mut parser| parser.number(unsafe { &mut *item })).into()
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
 pub unsafe extern "C" fn parse_hex4(input: *const c_uchar) -> c_uint {
-    unimplemented!("parse_hex4")
+    // SAFETY: the caller passes 4 digits. As in C, nothing is read after an invalid one.
+    hex4((0..4).map(|index| unsafe { *input.add(index) }))
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
@@ -176,7 +191,10 @@ pub unsafe extern "C" fn parse_string(
     item: *mut cJSON,
     input_buffer: *mut parse_buffer,
 ) -> cJSON_bool {
-    unimplemented!("parse_string")
+    // SAFETY: the caller passes NULL or a valid buffer.
+    let parser = unsafe { Parser::new(input_buffer) };
+    // SAFETY: the caller passes a valid item.
+    parser.is_some_and(|mut parser| parser.string(unsafe { &mut *item })).into()
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
@@ -184,7 +202,10 @@ pub unsafe extern "C" fn parse_value(
     item: *mut cJSON,
     input_buffer: *mut parse_buffer,
 ) -> cJSON_bool {
-    unimplemented!("parse_value")
+    // SAFETY: the caller passes NULL or a valid buffer.
+    let parser = unsafe { Parser::new(input_buffer) };
+    // SAFETY: the caller passes a valid item.
+    parser.is_some_and(|mut parser| parser.value(unsafe { &mut *item })).into()
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
@@ -192,7 +213,10 @@ pub unsafe extern "C" fn parse_array(
     item: *mut cJSON,
     input_buffer: *mut parse_buffer,
 ) -> cJSON_bool {
-    unimplemented!("parse_array")
+    // SAFETY: the caller passes NULL or a valid buffer.
+    let parser = unsafe { Parser::new(input_buffer) };
+    // SAFETY: the caller passes a valid item.
+    parser.is_some_and(|mut parser| parser.array(unsafe { &mut *item })).into()
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
@@ -200,7 +224,10 @@ pub unsafe extern "C" fn parse_object(
     item: *mut cJSON,
     input_buffer: *mut parse_buffer,
 ) -> cJSON_bool {
-    unimplemented!("parse_object")
+    // SAFETY: the caller passes NULL or a valid buffer.
+    let parser = unsafe { Parser::new(input_buffer) };
+    // SAFETY: the caller passes a valid item.
+    parser.is_some_and(|mut parser| parser.object(unsafe { &mut *item })).into()
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]

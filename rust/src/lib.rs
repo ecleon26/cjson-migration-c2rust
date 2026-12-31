@@ -12,6 +12,7 @@
 mod cjson;
 mod cjson_utils;
 mod internal;
+mod parse;
 mod types;
 
 #[cfg(test)]
