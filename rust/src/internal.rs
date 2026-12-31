@@ -148,9 +148,11 @@ pub unsafe extern "C" fn cJSON_New_Item(hooks: *const internal_hooks) -> *mut cJ
 #[cfg_attr(feature = "test-internals", no_mangle)]
 pub unsafe extern "C" fn skip_utf8_bom(buffer: *mut parse_buffer) -> *mut parse_buffer {
     // SAFETY: the caller passes NULL or a valid buffer.
-    match unsafe { Parser::new(buffer) } {
-        Some(mut parser) if parser.skip_utf8_bom() => buffer,
-        _ => ptr::null_mut(),
+    let parser = unsafe { Parser::new(buffer) };
+    if parser.is_some_and(|mut parser| parser.skip_utf8_bom()) {
+        buffer
+    } else {
+        ptr::null_mut()
     }
 }
 
