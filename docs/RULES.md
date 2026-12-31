@@ -5,5 +5,7 @@
 3. **Memory goes through the cJSON hooks** (`cJSON_InitHooks`), defaulting to libc `malloc`/`free`/`realloc`. No Rust allocator for anything a C caller can see or free.
 4. **Numbers use libc** `strtod`/`sprintf`, including the locale's decimal point (as with `ENABLE_LOCALES=ON`, the CMake default). No Rust float parsing or formatting.
 5. **Only dependency: the `libc` crate.** `panic = "abort"`, so a panic never unwinds into C.
+6. **Keep `unsafe` small**, with a SAFETY comment on each block.
+7. **Don't consult existing Rust ports of cJSON.**
 
 Upstream files are not edited. Tests run unmodified through `scripts/test-rust.sh`.
