@@ -5,16 +5,18 @@ use std::mem::{align_of, offset_of, size_of};
 use std::path::Path;
 use std::process::Command;
 
+use crate::internal::*;
 use crate::types::*;
 
 /// Compiles and runs a probe from `rust/layout/` and returns what it prints.
 fn c_layout(probe: &str) -> String {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("layout")
-        .join(probe);
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = crate_dir.join("layout").join(probe);
     let binary = std::env::temp_dir().join(format!("cjson-{probe}-{}", std::process::id()));
     let status = Command::new("cc")
         .arg("-std=c11")
+        .arg("-I")
+        .arg(crate_dir.join(".."))
         .arg(&source)
         .arg("-o")
         .arg(&binary)
@@ -78,4 +80,14 @@ fn public_types_and_constants_match_header() {
         CJSON_CIRCULAR_LIMIT
     );
     assert_eq!(rust, c_layout("public.c"));
+}
+
+#[test]
+fn private_types_match_test_shim() {
+    let mut rust = String::new();
+    layout_of!(rust, internal_hooks, allocate as "allocate", deallocate as "deallocate", reallocate as "reallocate");
+    layout_of!(rust, parse_buffer, content as "content", length as "length", offset as "offset", depth as "depth", hooks as "hooks");
+    layout_of!(rust, printbuffer, buffer as "buffer", length as "length", offset as "offset", depth as "depth",
+        noalloc as "noalloc", format as "format", hooks as "hooks");
+    assert_eq!(rust, c_layout("private.c"));
 }
