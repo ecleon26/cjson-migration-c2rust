@@ -6,7 +6,7 @@
 use std::mem::MaybeUninit;
 use std::{ptr, slice};
 
-use libc::{c_char, c_uchar, c_uint, size_t};
+use libc::{c_char, c_int, c_uchar, c_uint, size_t};
 
 use crate::cjson::cJSON_Delete;
 use crate::internal::*;
