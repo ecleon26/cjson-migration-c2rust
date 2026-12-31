@@ -179,7 +179,9 @@ pub unsafe extern "C" fn parse_number(
     // SAFETY: the caller passes NULL or a valid buffer.
     let parser = unsafe { Parser::new(input_buffer) };
     // SAFETY: the caller passes a valid item.
-    parser.is_some_and(|mut parser| parser.number(unsafe { &mut *item })).into()
+    parser
+        .is_some_and(|mut parser| parser.number(unsafe { &mut *item }))
+        .into()
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
@@ -196,7 +198,9 @@ pub unsafe extern "C" fn parse_string(
     // SAFETY: the caller passes NULL or a valid buffer.
     let parser = unsafe { Parser::new(input_buffer) };
     // SAFETY: the caller passes a valid item.
-    parser.is_some_and(|mut parser| parser.string(unsafe { &mut *item })).into()
+    parser
+        .is_some_and(|mut parser| parser.string(unsafe { &mut *item }))
+        .into()
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
@@ -207,7 +211,9 @@ pub unsafe extern "C" fn parse_value(
     // SAFETY: the caller passes NULL or a valid buffer.
     let parser = unsafe { Parser::new(input_buffer) };
     // SAFETY: the caller passes a valid item.
-    parser.is_some_and(|mut parser| parser.value(unsafe { &mut *item })).into()
+    parser
+        .is_some_and(|mut parser| parser.value(unsafe { &mut *item }))
+        .into()
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
@@ -218,7 +224,9 @@ pub unsafe extern "C" fn parse_array(
     // SAFETY: the caller passes NULL or a valid buffer.
     let parser = unsafe { Parser::new(input_buffer) };
     // SAFETY: the caller passes a valid item.
-    parser.is_some_and(|mut parser| parser.array(unsafe { &mut *item })).into()
+    parser
+        .is_some_and(|mut parser| parser.array(unsafe { &mut *item }))
+        .into()
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
@@ -229,7 +237,9 @@ pub unsafe extern "C" fn parse_object(
     // SAFETY: the caller passes NULL or a valid buffer.
     let parser = unsafe { Parser::new(input_buffer) };
     // SAFETY: the caller passes a valid item.
-    parser.is_some_and(|mut parser| parser.object(unsafe { &mut *item })).into()
+    parser
+        .is_some_and(|mut parser| parser.object(unsafe { &mut *item }))
+        .into()
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]

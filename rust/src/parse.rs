@@ -67,7 +67,10 @@ impl ItemList {
 }
 
 /// Allocates `length` uninitialised bytes. None if allocation fails.
-fn allocate_bytes<'a>(hooks: &internal_hooks, length: size_t) -> Option<&'a mut [MaybeUninit<c_uchar>]> {
+fn allocate_bytes<'a>(
+    hooks: &internal_hooks,
+    length: size_t,
+) -> Option<&'a mut [MaybeUninit<c_uchar>]> {
     let block = hooks.alloc(length).cast::<MaybeUninit<c_uchar>>();
     if block.is_null() {
         return None;
@@ -121,7 +124,12 @@ fn utf16_literal_to_utf8(input: &[c_uchar]) -> Option<(char, usize)> {
 
 /// Copies the string literal `input[*position..end]` to `output`, resolving escape sequences,
 /// and terminates it. On failure `position` is left at the offending escape sequence.
-fn unescape(input: &[c_uchar], position: &mut usize, end: usize, output: &mut [MaybeUninit<c_uchar>]) -> bool {
+fn unescape(
+    input: &[c_uchar],
+    position: &mut usize,
+    end: usize,
+    output: &mut [MaybeUninit<c_uchar>],
+) -> bool {
     let mut length = 0;
     let mut push = |byte: c_uchar| {
         output[length].write(byte);
@@ -146,7 +154,9 @@ fn unescape(input: &[c_uchar], position: &mut usize, end: usize, output: &mut [M
             b't' => b'\t',
             escaped @ (b'"' | b'\\' | b'/') => escaped,
             b'u' => {
-                let Some((character, sequence_length)) = utf16_literal_to_utf8(&input[*position..end]) else {
+                let Some((character, sequence_length)) =
+                    utf16_literal_to_utf8(&input[*position..end])
+                else {
                     return false;
                 };
                 for &byte in character.encode_utf8(&mut [0; 4]).as_bytes() {

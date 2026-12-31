@@ -111,7 +111,12 @@ pub unsafe extern "C" fn cJSON_ParseWithOpts(
     // because of require_null_terminated.
     unsafe {
         let buffer_length = libc::strlen(value) + 1;
-        cJSON_ParseWithLengthOpts(value, buffer_length, return_parse_end, require_null_terminated)
+        cJSON_ParseWithLengthOpts(
+            value,
+            buffer_length,
+            return_parse_end,
+            require_null_terminated,
+        )
     }
 }
 
@@ -123,7 +128,12 @@ pub unsafe extern "C" fn cJSON_ParseWithLengthOpts(
     require_null_terminated: cJSON_bool,
 ) -> *mut cJSON {
     // SAFETY: plain write. As in C, parsing must not run concurrently.
-    unsafe { global_error = error { json: ptr::null(), position: 0 } };
+    unsafe {
+        global_error = error {
+            json: ptr::null(),
+            position: 0,
+        }
+    };
     if value.is_null() {
         return ptr::null_mut();
     }
@@ -143,7 +153,8 @@ pub unsafe extern "C" fn cJSON_ParseWithLengthOpts(
         if let Some(node) = unsafe { item.as_mut() } {
             // SAFETY: the caller passes a value that is readable for `buffer_length` bytes.
             let parser = unsafe { Parser::new(&mut buffer) };
-            if parser.is_some_and(|mut parser| parser.document(node, require_null_terminated != 0)) {
+            if parser.is_some_and(|mut parser| parser.document(node, require_null_terminated != 0))
+            {
                 if !return_parse_end.is_null() {
                     // SAFETY: the caller passes NULL or a valid pointer.
                     unsafe { *return_parse_end = value.wrapping_add(buffer.offset) };
@@ -162,7 +173,12 @@ pub unsafe extern "C" fn cJSON_ParseWithLengthOpts(
         unsafe { *return_parse_end = value.wrapping_add(position) };
     }
     // SAFETY: plain write, see above.
-    unsafe { global_error = error { json: value.cast(), position } };
+    unsafe {
+        global_error = error {
+            json: value.cast(),
+            position,
+        }
+    };
 
     ptr::null_mut()
 }
