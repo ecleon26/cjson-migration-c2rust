@@ -1,6 +1,7 @@
 /*
- * Stand-in for upstream cJSON.c when the tests run against the Rust library.
- * tests/common.h includes "../cJSON.c" to reach private types and functions.
+ * Stand-in for upstream cJSON.c when C code runs against the Rust library.
+ * tests/common.h and scripts/diff/memory.c include cJSON.c to reach private
+ * types and functions.
  *
  * Declarations only: nothing in this file may define a function or a variable.
  * The types are copied from upstream cJSON.c (MIT, see LICENSE).
@@ -57,6 +58,7 @@ typedef struct
 extern internal_hooks global_hooks;
 
 extern unsigned char* cJSON_strdup(const unsigned char* string, const internal_hooks * const hooks);
+extern cJSON *cJSON_New_Item(const internal_hooks * const hooks);
 extern parse_buffer *skip_utf8_bom(parse_buffer * const buffer);
 extern unsigned char* ensure(printbuffer * const p, size_t needed);
 extern cJSON_bool compare_double(double a, double b);
