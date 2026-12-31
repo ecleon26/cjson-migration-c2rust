@@ -1,0 +1,23 @@
+[package]
+name = "cjson"
+version = "1.7.19"
+edition = "2021"
+description = "Drop-in Rust port of cJSON"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+# Exports the private functions and state that the upstream unit tests reach into.
+test-internals = []
+
+[dependencies]
+libc = "0.2"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
