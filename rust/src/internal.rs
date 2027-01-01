@@ -1,11 +1,13 @@
 //! Private types, state and functions from `cJSON.c`.
 //! The ones the tests use get C symbols, only with the `test-internals` feature.
 
+use std::ffi::CStr;
 use std::ptr;
 
 use libc::{c_double, c_int, c_uchar, c_uint, c_void, size_t};
 
 use crate::parse::{hex4, Parser};
+use crate::print::{nearly_equal, Printer};
 use crate::types::{cJSON, cJSON_bool};
 
 #[repr(C)]
@@ -32,6 +34,17 @@ impl internal_hooks {
         let deallocate = self.deallocate.expect("deallocate hook is NULL");
         // SAFETY: guaranteed by the caller.
         unsafe { deallocate(pointer) }
+    }
+
+    /// Calls the `reallocate` hook. None if there is none.
+    ///
+    /// # Safety
+    /// `pointer` must be NULL or a block from these hooks, and must not be used afterwards unless
+    /// the result is NULL.
+    pub unsafe fn realloc(&self, pointer: *mut c_void, size: size_t) -> Option<*mut c_void> {
+        let reallocate = self.reallocate?;
+        // SAFETY: guaranteed by the caller.
+        Some(unsafe { reallocate(pointer, size) })
     }
 }
 
@@ -158,12 +171,13 @@ pub unsafe extern "C" fn skip_utf8_bom(buffer: *mut parse_buffer) -> *mut parse_
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
 pub unsafe extern "C" fn ensure(p: *mut printbuffer, needed: size_t) -> *mut c_uchar {
-    unimplemented!("ensure")
+    // SAFETY: the caller passes NULL or a valid buffer.
+    unsafe { Printer::new(p) }.map_or(ptr::null_mut(), |mut printer| printer.reserve(needed))
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
 pub unsafe extern "C" fn compare_double(a: c_double, b: c_double) -> cJSON_bool {
-    unimplemented!("compare_double")
+    nearly_equal(a, b).into()
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
@@ -247,7 +261,13 @@ pub unsafe extern "C" fn print_number(
     item: *const cJSON,
     output_buffer: *mut printbuffer,
 ) -> cJSON_bool {
-    unimplemented!("print_number")
+    // SAFETY: the caller passes NULL or a valid buffer.
+    let printer = unsafe { Printer::new(output_buffer) };
+    // SAFETY: the caller passes a valid item.
+    printer
+        .and_then(|mut printer| printer.number(unsafe { &*item }))
+        .is_some()
+        .into()
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
@@ -255,7 +275,15 @@ pub unsafe extern "C" fn print_string_ptr(
     input: *const c_uchar,
     output_buffer: *mut printbuffer,
 ) -> cJSON_bool {
-    unimplemented!("print_string_ptr")
+    // SAFETY: the caller passes NULL or a valid buffer.
+    let printer = unsafe { Printer::new(output_buffer) };
+    let input = (!input.is_null())
+        // SAFETY: the caller passes NULL or a terminated string.
+        .then(|| unsafe { CStr::from_ptr(input.cast()) }.to_bytes_with_nul());
+    printer
+        .and_then(|mut printer| printer.string_ptr(input))
+        .is_some()
+        .into()
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
@@ -263,7 +291,15 @@ pub unsafe extern "C" fn print_value(
     item: *const cJSON,
     output_buffer: *mut printbuffer,
 ) -> cJSON_bool {
-    unimplemented!("print_value")
+    // SAFETY: the caller passes NULL or a valid buffer.
+    let printer = unsafe { Printer::new(output_buffer) };
+    // SAFETY: the caller passes NULL or a valid item.
+    let item = unsafe { item.as_ref() };
+    printer
+        .zip(item)
+        .and_then(|(mut printer, item)| printer.value(item))
+        .is_some()
+        .into()
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
@@ -271,7 +307,13 @@ pub unsafe extern "C" fn print_array(
     item: *const cJSON,
     output_buffer: *mut printbuffer,
 ) -> cJSON_bool {
-    unimplemented!("print_array")
+    // SAFETY: the caller passes NULL or a valid buffer.
+    let printer = unsafe { Printer::new(output_buffer) };
+    // SAFETY: the caller passes a valid item.
+    printer
+        .and_then(|mut printer| printer.array(unsafe { &*item }))
+        .is_some()
+        .into()
 }
 
 #[cfg_attr(feature = "test-internals", no_mangle)]
@@ -279,5 +321,11 @@ pub unsafe extern "C" fn print_object(
     item: *const cJSON,
     output_buffer: *mut printbuffer,
 ) -> cJSON_bool {
-    unimplemented!("print_object")
+    // SAFETY: the caller passes NULL or a valid buffer.
+    let printer = unsafe { Printer::new(output_buffer) };
+    // SAFETY: the caller passes a valid item.
+    printer
+        .and_then(|mut printer| printer.object(unsafe { &*item }))
+        .is_some()
+        .into()
 }

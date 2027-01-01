@@ -6,6 +6,7 @@ use libc::{c_char, c_double, c_float, c_int, c_void, size_t};
 
 use crate::internal::*;
 use crate::parse::Parser;
+use crate::print::print;
 use crate::types::*;
 
 /// The `(item->type & 0xFF) == type` check behind the cJSON_Is* functions. False for NULL.
@@ -185,12 +186,14 @@ pub unsafe extern "C" fn cJSON_ParseWithLengthOpts(
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_Print(item: *const cJSON) -> *mut c_char {
-    unimplemented!("cJSON_Print")
+    // SAFETY: the caller passes NULL or a valid item.
+    print(unsafe { item.as_ref() }, 1, &current_hooks())
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn cJSON_PrintUnformatted(item: *const cJSON) -> *mut c_char {
-    unimplemented!("cJSON_PrintUnformatted")
+    // SAFETY: the caller passes NULL or a valid item.
+    print(unsafe { item.as_ref() }, 0, &current_hooks())
 }
 
 #[no_mangle]
@@ -199,7 +202,33 @@ pub unsafe extern "C" fn cJSON_PrintBuffered(
     prebuffer: c_int,
     fmt: cJSON_bool,
 ) -> *mut c_char {
-    unimplemented!("cJSON_PrintBuffered")
+    let Ok(length) = size_t::try_from(prebuffer) else {
+        return ptr::null_mut();
+    };
+
+    let hooks = current_hooks();
+    let mut p = printbuffer {
+        buffer: hooks.alloc(length).cast(),
+        length,
+        offset: 0,
+        depth: 0,
+        noalloc: 0,
+        format: fmt,
+        hooks,
+    };
+    if p.buffer.is_null() {
+        return ptr::null_mut();
+    }
+
+    // SAFETY: the caller passes NULL or a valid item, and the buffer was set up above.
+    if unsafe { print_value(item, &mut p) } == 0 {
+        // As in C, this passes NULL to the hook if growing the buffer failed.
+        // SAFETY: NULL or a block from the hooks that is not used after this.
+        unsafe { hooks.dealloc(p.buffer.cast()) };
+        return ptr::null_mut();
+    }
+
+    p.buffer.cast()
 }
 
 #[no_mangle]
@@ -209,7 +238,25 @@ pub unsafe extern "C" fn cJSON_PrintPreallocated(
     length: c_int,
     format: cJSON_bool,
 ) -> cJSON_bool {
-    unimplemented!("cJSON_PrintPreallocated")
+    let Ok(length) = size_t::try_from(length) else {
+        return 0;
+    };
+    if buffer.is_null() {
+        return 0;
+    }
+
+    let mut p = printbuffer {
+        buffer: buffer.cast(),
+        length,
+        offset: 0,
+        depth: 0,
+        noalloc: 1,
+        format,
+        hooks: current_hooks(),
+    };
+
+    // SAFETY: the caller passes NULL or a valid item, and a buffer of `length` bytes.
+    unsafe { print_value(item, &mut p) }
 }
 
 #[no_mangle]
