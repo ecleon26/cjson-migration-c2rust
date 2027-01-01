@@ -164,8 +164,12 @@ impl<'a> Printer<'a> {
             return ptr::null_mut();
         }
         if reallocated.is_none() {
-            // C copies `offset + 1` bytes, one too many if the buffer has no bytes at all.
-            let used = p.offset + size_t::from(p.offset < p.length);
+            // C copies one byte even if the buffer has none (QUIRKS.md, I2).
+            let used = if p.length == 0 && p.offset == 0 {
+                0
+            } else {
+                p.offset.wrapping_add(1)
+            };
             // SAFETY: the old buffer has `used` bytes and the new one is larger.
             unsafe { ptr::copy_nonoverlapping(old_buffer, new_buffer, used) };
             // SAFETY: replaced below.
