@@ -179,8 +179,8 @@ impl<'a> Parser<'a> {
     /// None if the buffer or its content is NULL.
     ///
     /// # Safety
-    /// `buffer` must be NULL or valid, and its content readable for `length` bytes, or at least
-    /// up to the byte where parsing stops.
+    /// `buffer` must be NULL or valid, and its content readable for `length` bytes, even if
+    /// parsing stops earlier (QUIRKS.md, I1).
     pub unsafe fn new(buffer: *mut parse_buffer) -> Option<Self> {
         // SAFETY: guaranteed by the caller.
         let buffer = unsafe { buffer.as_mut() }?;

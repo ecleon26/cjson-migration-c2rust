@@ -7,5 +7,6 @@
 5. **Only dependency: the `libc` crate.** `panic = "abort"`, so a panic never unwinds into C.
 6. **Keep `unsafe` small**, with a SAFETY comment on each block.
 7. **Don't consult existing Rust ports of cJSON.**
+8. **Don't reproduce memory errors.** Where the C has one, keep the visible result the same and record it in `docs/QUIRKS.md` as an intentional difference.
 
 Upstream files are not edited. Tests run unmodified through `scripts/test-rust.sh`.

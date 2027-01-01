@@ -15,3 +15,9 @@
 | Q11 | `parse_number` | Uses only the first byte of the locale's decimal point. With a two-byte one (`ps_AF`), `1.5` parses as 1 and stops at the point | Same |
 | Q12 | `cJSON_ParseWithOpts`, `cJSON_Parse` | A NULL string leaves the error pointer of the previous call in place. The functions with a length reset it | Same |
 | Q13 | `parse_string` | The error position is one past the start when a name or string has no opening quote: `{a:1}` reports the `:` | Same |
+
+## Intentional differences
+
+| ID | Function | In C | In Rust |
+|---|---|---|---|
+| I1 | `cJSON_ParseWithLength`, `cJSON_ParseWithLengthOpts` | A length beyond the real buffer does no harm if parsing stops before the end of the buffer | Undefined behaviour even then: `Parser::new` builds a slice from the caller's length. Callers must pass a length that is really readable |
