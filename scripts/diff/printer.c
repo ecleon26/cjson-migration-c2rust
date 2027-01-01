@@ -553,6 +553,24 @@ static void test_hand_built(void)
         delete_tree(item);
     }
     end_case();
+
+    /* any value but 0 means formatted */
+    begin_case(1, "format values");
+    {
+        static const int formats[] = { 0, 1, 2, -1, 256, INT_MIN };
+        item = append(append(new_item(cJSON_Object), named("a", append(append(new_item(cJSON_Array), new_number(1, 1)), new_number(2, 2)))), named("b", new_item(cJSON_Object)));
+        for (i = 0; i < COUNT(formats); i++)
+        {
+            char *text = cJSON_PrintBuffered(item, 100, formats[i]);
+            emit("%d: ", formats[i]);
+            emit_bytes((unsigned char*)text, strlen(text));
+            emit("\n");
+            cJSON_free(text);
+            run_preallocated(item, 60, formats[i]);
+        }
+        delete_tree(item);
+    }
+    end_case();
 }
 
 /* `shape`: 0 arrays, 1 objects, 2 both in turn */
