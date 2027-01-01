@@ -1,0 +1,41 @@
+comment_char %
+escape_char /
+% de_DE with a decimal point of 3 bytes in UTF-8 (U+2396), longer than in any glibc locale.
+LC_NUMERIC
+decimal_point "<U2396>"
+thousands_sep ""
+grouping -1
+END LC_NUMERIC
+LC_IDENTIFICATION
+copy "de_DE"
+END LC_IDENTIFICATION
+LC_CTYPE
+copy "de_DE"
+END LC_CTYPE
+LC_COLLATE
+copy "de_DE"
+END LC_COLLATE
+LC_MONETARY
+copy "de_DE"
+END LC_MONETARY
+LC_TIME
+copy "de_DE"
+END LC_TIME
+LC_MESSAGES
+copy "de_DE"
+END LC_MESSAGES
+LC_PAPER
+copy "de_DE"
+END LC_PAPER
+LC_NAME
+copy "de_DE"
+END LC_NAME
+LC_ADDRESS
+copy "de_DE"
+END LC_ADDRESS
+LC_TELEPHONE
+copy "de_DE"
+END LC_TELEPHONE
+LC_MEASUREMENT
+copy "de_DE"
+END LC_MEASUREMENT
