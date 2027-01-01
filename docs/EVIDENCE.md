@@ -93,6 +93,89 @@ Result: identical, 121,683 lines per side, 111,763 cases. Each case records the 
 | 31 | Whitespace before the terminator rejected | Yes |
 | 32 | Document item leaked on failure | Yes |
 
+## Printer slice (`scripts/diff/printer.c`)
+
+Result: identical, 312,422 lines per side: 13,546 cases and 274,356 single numbers. Each case records the result, the whole output block (beyond the terminator too) and every hook call.
+
+**Covers:**
+
+- The 24 of the 43 input files that are valid JSON, hand-built trees and 4,000 random trees (fixed seed): all four functions, with libc, custom hooks, and custom hooks with `realloc`
+- `cJSON_PrintBuffered` with sizes 0, 1, exact, one and two more, oversized and negative
+- `cJSON_PrintPreallocated` at every length from 0 to 6 past the text, comparing the whole buffer (the 24 files, and trees of up to about 600 characters or 60 levels)
+- Each `malloc` and `realloc` failing in turn
+- 200,000 random doubles (fixed seed), and 1,636 special ones with 7 `valueint` values each. Again with `de_DE` and `ps_AF` (20,000 random)
+- Every byte 1-255 in strings and keys, all 1,028 type values from -2 to 1,025, NULL strings and keys, raw items
+- Up to 12,000 levels deep, and 50,000 elements
+- The private functions on print buffers in every state, and `ensure` with sizes around `INT_MAX / 2`, `INT_MAX` and `SIZE_MAX`
+
+**Memory errors in the C code** (`scripts/diff/c-errors/printer.c`): kept apart from the rest. C has to cause an ASan report and Rust must not. The output is identical.
+
+| Case | ASan report for C | Rust |
+|---|---|---|
+| `prebuffer_0`, `ensure_empty` | `use-after-poison`, READ of size 1 in `ensure`, `cJSON.c:561` | None |
+| `long_decimal_point` | `stack-buffer-overflow`, WRITE of size 27 in `print_number`, `cJSON.c:624` | None |
+
+ASan rounds `malloc(0)` up to one byte, so the driver itself marks that byte as off limits. The second case uses a locale made for the test.
+
+**C line coverage:** 100% of 11 of the 14 functions. 4 lines never run in this driver:
+
+| `cJSON.c` | Function | Why |
+|---|---|---|
+| 576 | `update_offset` | NULL buffer: only called after a successful print |
+| 631 | `print_number` | Text too long: only after the overflow above, so it runs in `c-errors` |
+| 1294-1295 | `print` | Nothing can fail once `printed` is set |
+
+**Planted bugs:** 46 of 46 caught. Bug 39 was missed at first, and led to the "format values" case.
+
+| # | Bug planted in the Rust code | Caught |
+|---|---|---|
+| 1 | Sizes above half of `INT_MAX` start one too early | Yes |
+| 2 | Buffer grows by half instead of doubling | Yes |
+| 3 | Above half of `INT_MAX` only the needed size is allocated | Yes |
+| 4 | `INT_MAX` itself rejected as needed size | Yes |
+| 5 | No spare byte in `ensure` | Yes |
+| 6 | Buffer grows although the text just fits | Yes |
+| 7 | Offset at the end of the buffer accepted | Yes |
+| 8 | `noalloc` ignored | Yes |
+| 9 | `realloc` never used to grow | Yes |
+| 10 | Buffer leaked when growing fails | Yes |
+| 11 | Length kept when growing fails | Yes |
+| 12 | One byte of an empty buffer copied, as in C | Yes, in `c-errors` |
+| 13 | Byte at the offset not copied when growing | Yes |
+| 14 | Equal numbers compared with `<` | Yes |
+| 15 | Tolerance relative to the first number only | Yes |
+| 16 | Tolerance not scaled | Yes |
+| 17 | Infinity printed as a number | Yes |
+| 18 | `valueint` ignored when choosing the format | Yes |
+| 19 | 15 digits even if that loses precision | Yes |
+| 20 | 16 digits instead of 17 | Yes |
+| 21 | Decimal point of the locale kept | Yes |
+| 22 | Numbers limited to 24 characters | Yes |
+| 23 | Numbers of 26 characters accepted | Yes, in `c-errors` |
+| 24 | Number written without its terminator | Yes |
+| 25 | Slash escaped | Yes |
+| 26 | Byte 31 not escaped | Yes |
+| 27 | Uppercase hex digits | Yes |
+| 28 | NULL string printed as `null` | Yes |
+| 29 | String reserves one byte too many | Yes |
+| 30 | Raw item without text printed as empty | Yes |
+| 31 | Type not masked | Yes |
+| 32 | No space after the comma in formatted arrays | Yes |
+| 33 | Array does not raise the depth | Yes |
+| 34 | Depth not lowered after an array | Yes |
+| 35 | Array bracket left behind on failure is terminated | Yes |
+| 36 | Opening brace reserves one byte too few | Yes |
+| 37 | Space instead of a tab after the colon | Yes |
+| 38 | Closing brace indented one tab too far | Yes |
+| 39 | `format` counts only if it is 1 | Yes, after adding a case |
+| 40 | First buffer of 255 bytes | Yes |
+| 41 | Final block one byte larger | Yes |
+| 42 | Buffer leaked when printing fails | Yes |
+| 43 | `PrintBuffered` does not pass NULL to `free` after a failed allocation | Yes |
+| 44 | `PrintBuffered` rejects size 0 | Yes |
+| 45 | `PrintBuffered` always formats | Yes |
+| 46 | `PrintPreallocated` may grow its buffer | Yes |
+
 ## Reproduce
 
 Diff test:
@@ -101,7 +184,7 @@ Diff test:
 scripts/diff-test.sh
 ```
 
-C line coverage, from the repo root after `scripts/diff-test.sh` has made the locales. Use `slice=memory` for the other slice:
+C line coverage, from the repo root after `scripts/diff-test.sh` has made the locales. Use `slice=memory` or `slice=printer` for the other slices:
 
 ```sh
 slice=parser
@@ -111,4 +194,4 @@ LOCPATH=$PWD/build/locale build/cov/c > /dev/null
 (cd build/cov && gcov -f c-$slice.gcda)
 ```
 
-Planted bugs are not committed. To repeat one, copy the repo, make the edit in `rust/src/`, and run `scripts/diff-test.sh` in the copy: it must exit 1.
+Planted bugs are not committed. To repeat one, copy the repo, make the edit in `rust/src/`, and run `scripts/diff-test.sh` in the copy: it must exit 1. On WSL, run it with `prlimit --core=1:1`: planted bugs can crash, and each crash dump goes to `%TEMP%\wsl-crashes` on the Windows drive.
